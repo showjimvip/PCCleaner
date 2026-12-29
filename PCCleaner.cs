@@ -18,6 +18,13 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 using System.Management;
 
+// 程序集版本信息 (显示在 exe 属性的"详细信息"中)
+[assembly: System.Reflection.AssemblyTitle("PC 清理维护工具")]
+[assembly: System.Reflection.AssemblyProduct("PC 清理维护工具")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.1")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.0.1")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0.1")]
+
 namespace PCCleaner
 {
     internal static class Program
