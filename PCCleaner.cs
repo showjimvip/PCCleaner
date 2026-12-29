@@ -198,7 +198,7 @@ namespace PCCleaner
 
         private void InitializeUI()
         {
-            Text = "PC 清理维护工具  (C盘清理 / 打印服务 / 进程管理 / 软件卸载 / 硬件信息)";
+            Text = "PC 清理维护工具 v1.0.0.1  (C盘清理 / 打印服务 / 进程管理 / 软件卸载 / 硬件信息)";
             try
             {
                 Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
