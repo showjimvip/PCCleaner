@@ -1,9 +1,9 @@
 ﻿// PC 清理维护工具 - C盘垃圾清理 + 打印服务维护 + 进程管理 + 软件卸载
 // 目标框架: .NET Framework 4.0 (Windows 自带, 无需安装运行时)
 // 需要管理员权限 (通过 app.manifest 提权)
-// 编译: csc.exe /target:winexe /win32manifest:app.manifest /out:PCCleaner.exe
+// 编译: csc.exe /target:winexe /win32manifest:app.manifest /win32icon:PCCleaner.ico /out:PCCleaner.exe
 //        /r:System.Windows.Forms.dll /r:System.Drawing.dll
-//        /r:System.ServiceProcess.dll /codepage:65001 PCCleaner.cs
+//        /r:System.ServiceProcess.dll /r:System.Management.dll /codepage:65001 PCCleaner.cs
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
