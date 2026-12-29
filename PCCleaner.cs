@@ -135,8 +135,8 @@ namespace PCCleaner
         private ListView _junkList;
         private Button _scanBtn, _cleanBtn, _selAllBtn, _selNoneBtn;
         private Label _junkTotal;
-        private ProgressBar _cleanProgress;
-        private Label _cleanProgressLbl;
+        private ProgressBar _junkProgress;
+        private Label _junkProgressLbl;
         private StatusStrip _status;
         private ToolStripStatusLabel _statusLabel;
         private readonly List<JunkItem> _junkItems = new List<JunkItem>();
@@ -282,26 +282,26 @@ namespace PCCleaner
             };
             top.Controls.Add(tip);
 
-            _cleanProgress = new ProgressBar
+            _junkProgress = new ProgressBar
             {
                 Location = new Point(10, 64),
-                Width = 620,
+                Width = 560,
                 Height = 16,
                 Minimum = 0,
                 Maximum = 100,
                 Value = 0,
                 Visible = false
             };
-            top.Controls.Add(_cleanProgress);
+            top.Controls.Add(_junkProgress);
 
-            _cleanProgressLbl = new Label
+            _junkProgressLbl = new Label
             {
-                Location = new Point(640, 64),
+                Location = new Point(580, 64),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(80, 80, 80),
                 Visible = false
             };
-            top.Controls.Add(_cleanProgressLbl);
+            top.Controls.Add(_junkProgressLbl);
 
             _junkList = new ListView
             {
@@ -661,7 +661,13 @@ namespace PCCleaner
             _scanWorker.DoWork += ScanWorker_DoWork;
             _scanWorker.RunWorkerCompleted += ScanWorker_Completed;
             _scanWorker.WorkerReportsProgress = true;
-            _scanWorker.ProgressChanged += (s, e) => { _statusLabel.Text = (string)e.UserState; };
+            _scanWorker.ProgressChanged += (s, e) =>
+            {
+                string text = e.UserState as string;
+                if (text == null) return;
+                _junkProgressLbl.Text = text;
+                _statusLabel.Text = text;
+            };
 
             _cleanWorker.DoWork += CleanWorker_DoWork;
             _cleanWorker.RunWorkerCompleted += CleanWorker_Completed;
@@ -737,8 +743,12 @@ namespace PCCleaner
             _scanBtn.Enabled = false;
             _cleanBtn.Enabled = false;
             _junkTotal.Text = "";
-            _cleanProgress.Visible = false;
-            _cleanProgressLbl.Visible = false;
+            // 扫描总时长未知: 进度条使用滚动样式表示正在工作
+            _junkProgress.Style = ProgressBarStyle.Marquee;
+            _junkProgress.Value = 0;
+            _junkProgress.Visible = true;
+            _junkProgressLbl.Text = "准备扫描…";
+            _junkProgressLbl.Visible = true;
             foreach (var ji in _junkItems) { ji.Size = 0; ji.FileCount = 0; ji.Scanned = false; }
             _statusLabel.Text = "正在扫描…";
             _scanWorker.RunWorkerAsync();
@@ -749,7 +759,7 @@ namespace PCCleaner
             for (int i = 0; i < _junkItems.Count; i++)
             {
                 var ji = _junkItems[i];
-                _scanWorker.ReportProgress(0, "正在扫描: " + ji.Name);
+                _scanWorker.ReportProgress(0, string.Format("正在扫描: {0} ({1}/{2})", ji.Name, i + 1, _junkItems.Count));
                 try
                 {
                     if (ji.Kind == CleanKind.RecycleBin)
@@ -833,6 +843,8 @@ namespace PCCleaner
                 totalFiles += ji.FileCount;
             }
             _junkList.EndUpdate();
+            _junkProgress.Visible = false;
+            _junkProgressLbl.Visible = false;
             _scanBtn.Enabled = true;
             _cleanBtn.Enabled = _junkItems.Any(x => x.Size > 0);
             UpdateJunkTotal();
@@ -880,10 +892,12 @@ namespace PCCleaner
             _cleanBtn.Enabled = false;
             _selAllBtn.Enabled = false;
             _selNoneBtn.Enabled = false;
-            _cleanProgress.Value = 0;
-            _cleanProgress.Visible = true;
-            _cleanProgressLbl.Text = "准备清理…";
-            _cleanProgressLbl.Visible = true;
+            // 清理可按字节计算进度: 切回百分比样式
+            _junkProgress.Style = ProgressBarStyle.Blocks;
+            _junkProgress.Value = 0;
+            _junkProgress.Visible = true;
+            _junkProgressLbl.Text = "准备清理…";
+            _junkProgressLbl.Visible = true;
             _statusLabel.Text = "正在清理…";
             _cleanWorker.RunWorkerAsync(selected);
         }
@@ -893,9 +907,9 @@ namespace PCCleaner
         {
             var st = e.UserState as CleanProgressState;
             if (st == null) return;
-            int pct = Math.Max(_cleanProgress.Minimum, Math.Min(_cleanProgress.Maximum, st.Percent));
-            _cleanProgress.Value = pct;
-            _cleanProgressLbl.Text = st.Text;
+            int pct = Math.Max(_junkProgress.Minimum, Math.Min(_junkProgress.Maximum, st.Percent));
+            _junkProgress.Value = pct;
+            _junkProgressLbl.Text = st.Text;
             _statusLabel.Text = st.Text;
         }
 
@@ -1025,10 +1039,10 @@ namespace PCCleaner
             _cleanBtn.Enabled = true;
             _selAllBtn.Enabled = true;
             _selNoneBtn.Enabled = true;
-            _cleanProgress.Value = 100;
-            _cleanProgressLbl.Text = "清理完成 (100%)";
-            _cleanProgress.Visible = false;
-            _cleanProgressLbl.Visible = false;
+            _junkProgress.Value = 100;
+            _junkProgressLbl.Text = "清理完成 (100%)";
+            _junkProgress.Visible = false;
+            _junkProgressLbl.Visible = false;
             dynamic r = e.Result;
             _statusLabel.Text = string.Format("清理完成: 释放约 {0}, 删除 {1} 项, 跳过占用 {2}, 失败 {3}。",
                 FormatSize((long)r.freed), (int)r.deleted, (int)r.skippedLocked, (int)r.failed);
