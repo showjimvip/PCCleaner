@@ -90,6 +90,12 @@ namespace PCCleaner
         public bool Scanned;
     }
 
+    internal class CleanProgressState
+    {
+        public int Percent;
+        public string Text = "";
+    }
+
     internal class ProcInfo
     {
         public int Pid;
@@ -129,6 +135,8 @@ namespace PCCleaner
         private ListView _junkList;
         private Button _scanBtn, _cleanBtn, _selAllBtn, _selNoneBtn;
         private Label _junkTotal;
+        private ProgressBar _cleanProgress;
+        private Label _cleanProgressLbl;
         private StatusStrip _status;
         private ToolStripStatusLabel _statusLabel;
         private readonly List<JunkItem> _junkItems = new List<JunkItem>();
@@ -232,7 +240,7 @@ namespace PCCleaner
         {
             var page = new TabPage("C盘垃圾清理");
 
-            var top = new Panel { Dock = DockStyle.Top, Height = 64, Padding = new Padding(10, 8, 10, 4) };
+            var top = new Panel { Dock = DockStyle.Top, Height = 94, Padding = new Padding(10, 8, 10, 4) };
             page.Controls.Add(top);
 
             _scanBtn = NewBtn("扫描可清理项", 130, Color.FromArgb(225, 240, 255));
@@ -273,6 +281,27 @@ namespace PCCleaner
                 Text = "提示: 勾选要清理的项目后点击「清理选中项」。被占用的文件会自动跳过。扫描/清理期间请勿关闭程序。"
             };
             top.Controls.Add(tip);
+
+            _cleanProgress = new ProgressBar
+            {
+                Location = new Point(10, 64),
+                Width = 620,
+                Height = 16,
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Visible = false
+            };
+            top.Controls.Add(_cleanProgress);
+
+            _cleanProgressLbl = new Label
+            {
+                Location = new Point(640, 64),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(80, 80, 80),
+                Visible = false
+            };
+            top.Controls.Add(_cleanProgressLbl);
 
             _junkList = new ListView
             {
@@ -637,7 +666,7 @@ namespace PCCleaner
             _cleanWorker.DoWork += CleanWorker_DoWork;
             _cleanWorker.RunWorkerCompleted += CleanWorker_Completed;
             _cleanWorker.WorkerReportsProgress = true;
-            _cleanWorker.ProgressChanged += (s, e) => { _statusLabel.Text = (string)e.UserState; };
+            _cleanWorker.ProgressChanged += CleanWorker_ProgressChanged;
 
             _printWorker.DoWork += PrintWorker_DoWork;
             _printWorker.RunWorkerCompleted += PrintWorker_Completed;
@@ -708,6 +737,8 @@ namespace PCCleaner
             _scanBtn.Enabled = false;
             _cleanBtn.Enabled = false;
             _junkTotal.Text = "";
+            _cleanProgress.Visible = false;
+            _cleanProgressLbl.Visible = false;
             foreach (var ji in _junkItems) { ji.Size = 0; ji.FileCount = 0; ji.Scanned = false; }
             _statusLabel.Text = "正在扫描…";
             _scanWorker.RunWorkerAsync();
@@ -847,17 +878,60 @@ namespace PCCleaner
 
             _scanBtn.Enabled = false;
             _cleanBtn.Enabled = false;
+            _selAllBtn.Enabled = false;
+            _selNoneBtn.Enabled = false;
+            _cleanProgress.Value = 0;
+            _cleanProgress.Visible = true;
+            _cleanProgressLbl.Text = "准备清理…";
+            _cleanProgressLbl.Visible = true;
             _statusLabel.Text = "正在清理…";
             _cleanWorker.RunWorkerAsync(selected);
+        }
+
+        // 清理进度回调 (UI 线程): 更新进度条与状态文字
+        private void CleanWorker_ProgressChanged(object sender, ProgressChangedEventArgs e)
+        {
+            var st = e.UserState as CleanProgressState;
+            if (st == null) return;
+            int pct = Math.Max(_cleanProgress.Minimum, Math.Min(_cleanProgress.Maximum, st.Percent));
+            _cleanProgress.Value = pct;
+            _cleanProgressLbl.Text = st.Text;
+            _statusLabel.Text = st.Text;
         }
 
         private void CleanWorker_DoWork(object sender, DoWorkEventArgs e)
         {
             var selected = (List<JunkItem>)e.Argument;
             long freed = 0; int deleted = 0; int failed = 0; int skippedLocked = 0;
+
+            // 进度按各勾选项扫描到的大小加权, 同一项内按已处理文件字节数递进
+            long totalUnits = 0;
+            foreach (var ji in selected) totalUnits += Math.Max(1L, ji.Size);
+            long done = 0;
+            long itemCap = totalUnits;
+            string currentName = "";
+            int lastPct = -1;
+            string lastText = null;
+
+            Action<long> advance = delta =>
+            {
+                done = Math.Min(itemCap, done + Math.Max(0, delta));
+                int pct = totalUnits <= 0 ? 0 : (int)(done * 100 / totalUnits);
+                string text = string.Format("正在清理: {0}  ({1}%)", currentName, pct);
+                if (pct != lastPct || text != lastText)
+                {
+                    lastPct = pct;
+                    lastText = text;
+                    _cleanWorker.ReportProgress(pct, new CleanProgressState { Percent = pct, Text = text });
+                }
+            };
+
             foreach (var ji in selected)
             {
-                _cleanWorker.ReportProgress(0, "正在清理: " + ji.Name);
+                currentName = ji.Name;
+                long itemStart = done;
+                itemCap = Math.Min(totalUnits, itemStart + Math.Max(1L, ji.Size));
+                advance(0);   // 立即显示当前项
                 long before = ji.Size;
                 if (ji.Kind == CleanKind.RecycleBin)
                 {
@@ -872,22 +946,24 @@ namespace PCCleaner
                 else if (ji.Kind == CleanKind.Files)
                 {
                     int del, fail, lock_;
-                    DeleteFiles(ji.Path, ji.SearchPattern, out del, out fail, out lock_);
+                    DeleteFiles(ji.Path, ji.SearchPattern, out del, out fail, out lock_, advance);
                     deleted += del; failed += fail; skippedLocked += lock_;
                     freed += before; // 估算
                 }
                 else // Directory: 删除目录内文件, 保留目录本身
                 {
                     int del, fail, lock_;
-                    CleanDirContents(ji.Path, out del, out fail, out lock_);
+                    CleanDirContents(ji.Path, out del, out fail, out lock_, advance);
                     deleted += del; failed += fail; skippedLocked += lock_;
                     freed += before;
                 }
+                done = itemCap;   // 该项结束, 进度推进到该项份额
+                advance(0);
             }
             e.Result = new { freed, deleted, failed, skippedLocked };
         }
 
-        private static void DeleteFiles(string dir, string pattern, out int deleted, out int failed, out int locked)
+        private static void DeleteFiles(string dir, string pattern, out int deleted, out int failed, out int locked, Action<long> onProgress)
         {
             deleted = failed = locked = 0;
             if (!Directory.Exists(dir)) return;
@@ -896,18 +972,22 @@ namespace PCCleaner
             if (files == null) return;
             foreach (var f in files)
             {
+                long len = 0;
+                try { len = new FileInfo(f).Length; } catch { }
                 try { File.Delete(f); deleted++; }
                 catch (IOException) { locked++; }
                 catch (UnauthorizedAccessException) { locked++; }
                 catch { failed++; }
+                if (onProgress != null) onProgress(len);
             }
         }
 
-        private static void CleanDirContents(string dir, out int deleted, out int failed, out int locked)
+        private static void CleanDirContents(string dir, out int deleted, out int failed, out int locked, Action<long> onProgress)
         {
             deleted = failed = locked = 0;
             if (!Directory.Exists(dir)) return;
             var stack = new Stack<string>();
+            var subDirs = new List<string>();
             stack.Push(dir);
             while (stack.Count > 0)
             {
@@ -917,29 +997,38 @@ namespace PCCleaner
                 if (files != null)
                     foreach (var f in files)
                     {
+                        long len = 0;
+                        try { len = new FileInfo(f).Length; } catch { }
                         try { File.Delete(f); deleted++; }
                         catch (IOException) { locked++; }
                         catch (UnauthorizedAccessException) { locked++; }
                         catch { failed++; }
+                        if (onProgress != null) onProgress(len);
                     }
                 try { dirs = Directory.GetDirectories(current); } catch { }
                 if (dirs != null)
-                    foreach (var d in dirs)
-                    {
-                        // 先尝试删除空目录, 否则继续深入
-                        try { Directory.Delete(d, true); deleted++; }
-                        catch
-                        {
-                            stack.Push(d);
-                        }
-                    }
+                {
+                    foreach (var d in dirs) stack.Push(d);
+                    subDirs.AddRange(dirs);
+                }
             }
+            // 清空后自底向上删除空子目录 (保留顶层目录本身)
+            subDirs.Sort((a, b) => b.Length.CompareTo(a.Length));
+            foreach (var d in subDirs)
+                try { Directory.Delete(d, false); deleted++; }
+                catch { }
         }
 
         private void CleanWorker_Completed(object sender, RunWorkerCompletedEventArgs e)
         {
             _scanBtn.Enabled = true;
             _cleanBtn.Enabled = true;
+            _selAllBtn.Enabled = true;
+            _selNoneBtn.Enabled = true;
+            _cleanProgress.Value = 100;
+            _cleanProgressLbl.Text = "清理完成 (100%)";
+            _cleanProgress.Visible = false;
+            _cleanProgressLbl.Visible = false;
             dynamic r = e.Result;
             _statusLabel.Text = string.Format("清理完成: 释放约 {0}, 删除 {1} 项, 跳过占用 {2}, 失败 {3}。",
                 FormatSize((long)r.freed), (int)r.deleted, (int)r.skippedLocked, (int)r.failed);
